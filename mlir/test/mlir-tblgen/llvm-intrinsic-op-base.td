@@ -25,6 +25,40 @@ class Test_IntrOp<string mnemonic, list<int> immArgPositions = [],
     : LLVM_IntrOpBase<Test_Dialect, mnemonic, "test_" # mnemonic, [], [], [],
                       /*numResults=*/1, immArgPositions, immArgAttrNames>;
 
+// An intrinsic of the LLVM dialect has the `strictfp` attribute of the call
+// site, unless it derives from LLVM_IntrOpNoStrictfp. The export marks the
+// call and the import reads the mark back. The names of these two defs sort
+// before the `Test_` names, so their checks come first.
+def LLVM_TestCallOp : LLVM_OneResultIntrOp<"test.call"> {
+  let args = (ins LLVM_Type:$a);
+}
+def LLVM_TestNoStrictfpOp
+    : LLVM_IntrOpNoStrictfp<"test.no_strictfp", [], [], [], /*numResults=*/1> {
+  let args = (ins LLVM_Type:$a);
+}
+// CHECK-LABEL: class TestCallOp :
+// CHECK: bool getStrictfp();
+// CHECK: build({{.*}}::mlir::Value a, /*optional*/bool strictfp = false);
+// CHECK-LABEL: class TestNoStrictfpOp :
+// CHECK-NOT: getStrictfp
+// CHECK: build({{.*}}::mlir::Value a);
+
+// EXPORT-LABEL: LLVM::TestCallOp
+// EXPORT: if (op.getStrictfp())
+// EXPORT-NEXT: inst->addFnAttr(::llvm::Attribute::StrictFP);
+// EXPORT: = inst;
+// EXPORT-LABEL: LLVM::TestNoStrictfpOp
+// EXPORT-NOT: StrictFP
+// EXPORT: = inst;
+
+// IMPORT-LABEL: llvm::Intrinsic::test_call
+// IMPORT: op.setStrictfp(
+// IMPORT-NEXT: inst->getAttributes().hasFnAttr(::llvm::Attribute::StrictFP));
+// IMPORT: = op;
+// IMPORT-LABEL: llvm::Intrinsic::test_no_strictfp
+// IMPORT-NOT: StrictFP
+// IMPORT: = op;
+
 // The arguments of a feature follow the intrinsic's own arguments. The
 // intrinsic's own conversion code runs before the code of its features. The
 // order of the feature arguments and of the feature code does not depend on
@@ -106,6 +140,28 @@ def Test_PlainOp : Test_IntrOp<"plain">, Arguments<(ins LLVM_Type:$a)>;
 // IMPORT-LABEL: llvm::Intrinsic::test_plain
 // IMPORT: llvmOpBundles,
 // IMPORT-NEXT: false,
+
+// The `strictfp` attribute is one more feature. Its argument is the last one
+// and its code runs last, also when its class is listed first.
+def Test_StrictfpOp : Test_IntrOp<"strictfp">,
+                      LLVM_IntrStrictfp, LLVM_IntrArgAndResultAttrs {
+  let args = (ins LLVM_Type:$a);
+}
+// CHECK-LABEL: class StrictfpOp :
+// CHECK: static ::llvm::StringRef attrNames[] = {::llvm::StringRef("arg_attrs"), ::llvm::StringRef("res_attrs"), ::llvm::StringRef("strictfp")};
+// CHECK: build({{.*}}::mlir::Value a, /*optional*/::mlir::ArrayAttr arg_attrs, /*optional*/::mlir::ArrayAttr res_attrs, /*optional*/bool strictfp = false);
+
+// EXPORT-LABEL: test::StrictfpOp
+// EXPORT: moduleTranslation.convertArgAndResultAttrs(
+// EXPORT: if (op.getStrictfp())
+// EXPORT-NEXT: inst->addFnAttr(::llvm::Attribute::StrictFP);
+// EXPORT: = inst;
+
+// IMPORT-LABEL: llvm::Intrinsic::test_strictfp
+// IMPORT: moduleImport.convertArgAndResultAttrs(
+// IMPORT: op.setStrictfp(
+// IMPORT-NEXT: inst->getAttributes().hasFnAttr(::llvm::Attribute::StrictFP));
+// IMPORT: = op;
 
 // A derived class appends to the arguments and to the traits of its base
 // class. The fast-math flags interface needs LLVM_IntrFastmath and the
@@ -203,6 +259,19 @@ def Test_LostImportOp : Test_ExtraIntrOp<"lost_import"> {
 }
 // ERROR: error: assertion failed: mlirBuilder of 'lost_import' must contain `extraMlirBuilder` and `baseMlirBuilderFeatures`
 
+// An intrinsic of the LLVM dialect has the `strictfp` code among the code of
+// its features, so a builder that replaces the generated one has to splice it.
+def LLVM_TestExportOp : LLVM_OneResultIntrOp<"test.export"> {
+  let args = (ins LLVM_Type:$a);
+  let llvmBuilder = [{ $res = builder.CreateFreeze($a); }];
+}
+// ERROR: error: assertion failed: llvmBuilder of 'intr.test.export' must contain `extraLlvmBuilder` and `baseLlvmBuilderFeatures`
+def LLVM_TestImportOp : LLVM_OneResultIntrOp<"test.import"> {
+  let args = (ins LLVM_Type:$a);
+  let mlirBuilder = "$res = createImportOp($a);";
+}
+// ERROR: error: assertion failed: mlirBuilder of 'intr.test.import' must contain `extraMlirBuilder` and `baseMlirBuilderFeatures`
+
 // A feature class before the base class would have no effect. Each feature
 // class reports that itself.
 def Test_FrontOp : LLVM_IntrAccessGroups, LLVM_IntrAliasAnalysis,
@@ -215,6 +284,12 @@ def Test_FrontOp : LLVM_IntrAccessGroups, LLVM_IntrAliasAnalysis,
 // ERROR: error: assertion failed: LLVM_IntrFastmath must follow the base class of the intrinsic
 // ERROR: error: assertion failed: LLVM_IntrArgAndResultAttrs must follow the base class of the intrinsic
 // ERROR: error: assertion failed: LLVM_IntrOpBundles must follow the base class of the intrinsic
+
+// LLVM_IntrStrictfp reports it as well.
+def Test_FrontStrictfpOp : LLVM_IntrStrictfp, Test_IntrOp<"front_strictfp"> {
+  let args = (ins LLVM_Type:$a);
+}
+// ERROR: error: assertion failed: LLVM_IntrStrictfp must follow the base class of the intrinsic
 
 // So would a feature class on an operation that is no intrinsic.
 def Test_OtherBaseOp : LLVM_OpBase<Test_Dialect, "other_base", []>,

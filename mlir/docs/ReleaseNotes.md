@@ -149,6 +149,44 @@ classes to inherit instead of template arguments.
 - `mlir-tblgen -gen-llvmir-intrinsics` emits the same form. A class passed
   with `-dialect-opclass-base` must derive from `LLVM_IntrOpBase`.
 
+### `strictfp` on LLVM Dialect Intrinsics
+
+`llvm.intr.*` operations have an inherent `strictfp` unit attribute, for
+example `llvm.intr.fabs(%x) strictfp : (f32) -> f32`. It is the `strictfp`
+attribute of the call site. The export to LLVM IR sets it on the call, and the
+import sets it on the operation. The constrained intrinsics and the debug
+intrinsics do not have it. A constrained call is always `strictfp`, and a
+debug intrinsic is no call.
+
+- The feature class `LLVM_IntrStrictfp` adds the attribute, and `LLVM_IntrOp`
+  inherits it. An intrinsic that must not have it derives from
+  `LLVM_IntrOpNoStrictfp`.
+- An intrinsic that derives from `LLVM_IntrOp`, `LLVM_ZeroResultIntrOp`,
+  `LLVM_OneResultIntrOp` or `LLVM_TwoResultIntrOp` therefore always has a
+  feature. It lists its arguments in `args`, not in `arguments`. If it
+  replaces `llvmBuilder`, it names the created `llvm::CallInst *` `inst` and
+  splices `baseLlvmBuilderFeatures`. If it replaces `mlirBuilder`, it names the
+  created operation `op` and splices `baseMlirBuilderFeatures`. A declarative
+  assembly format has `prop-dict`, or prints the attribute as a keyword with
+  ``(`strictfp` $strictfp^)?``. mlir-tblgen reports an intrinsic that does
+  not.
+- The builders of these operations that take one parameter per argument have a
+  trailing `strictfp` parameter. It defaults to `false` where the builder
+  takes the attributes as C++ values. Many builders that take them as
+  `Attribute`s have no default for it. A `LLVM::MaskedLoadOp` or
+  `LLVM::MaskedStoreOp` call that passes `nontemporal` as a `UnitAttr` now
+  passes `strictfp` as well. A call of the generated `LLVM::AssumeOp` builder
+  without it is ambiguous.
+- Every such operation now has properties. 112 of them had no attribute
+  before. For those, the builders that take all operands as one `ValueRange`
+  and the attributes as a list are now deprecated, for example
+  `LLVM::CoroFreeOp::create(builder, loc, type, operands)` and
+  `replaceOpWithNewOp<LLVM::CoroFreeOp>(op, type, operands)`. Pass the
+  operands one by one, or pass a `Properties` struct. `LLVM::FakeUseOp` is
+  the exception: `LLVM::FakeUseOp::create(builder, loc, TypeRange(), operands)`
+  is ambiguous and does not compile. Pass the operands alone, or pass a
+  `Properties` struct.
+
 ## LLVM 21
 
 ### GPU/NVVM Changes

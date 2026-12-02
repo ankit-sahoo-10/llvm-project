@@ -355,8 +355,8 @@ public:
     auto nullPtr = LLVM::ZeroOp::create(rewriter, loc, ptrType);
 
     // Get coroutine id: @llvm.coro.id.
-    rewriter.replaceOpWithNewOp<LLVM::CoroIdOp>(
-        op, token, ValueRange({constZero, nullPtr, nullPtr, nullPtr}));
+    rewriter.replaceOpWithNewOp<LLVM::CoroIdOp>(op, token, constZero, nullPtr,
+                                                nullPtr, nullPtr);
 
     return success();
   }
@@ -410,8 +410,8 @@ public:
 
     // Begin a coroutine: @llvm.coro.begin.
     auto coroId = CoroBeginOpAdaptor(adaptor.getOperands()).getId();
-    rewriter.replaceOpWithNewOp<LLVM::CoroBeginOp>(
-        op, ptrType, ValueRange({coroId, coroAlloc.getResult()}));
+    rewriter.replaceOpWithNewOp<LLVM::CoroBeginOp>(op, ptrType, coroId,
+                                                   coroAlloc.getResult());
 
     return success();
   }
@@ -434,8 +434,8 @@ public:
     auto loc = op->getLoc();
 
     // Get a pointer to the coroutine frame memory: @llvm.coro.free.
-    auto coroMem =
-        LLVM::CoroFreeOp::create(rewriter, loc, ptrType, adaptor.getOperands());
+    auto coroMem = LLVM::CoroFreeOp::create(
+        rewriter, loc, ptrType, adaptor.getId(), adaptor.getHandle());
 
     // Free the memory.
     auto freeFuncOp =
@@ -471,7 +471,7 @@ public:
     // Mark the end of a coroutine: @llvm.coro.end.
     auto coroHdl = adaptor.getHandle();
     LLVM::CoroEndOp::create(rewriter, op->getLoc(), rewriter.getI1Type(),
-                            ValueRange({coroHdl, constFalse, noneToken}));
+                            coroHdl, constFalse, noneToken);
     rewriter.eraseOp(op);
 
     return success();
@@ -493,7 +493,7 @@ public:
                   ConversionPatternRewriter &rewriter) const override {
     // Save the coroutine state: @llvm.coro.save
     rewriter.replaceOpWithNewOp<LLVM::CoroSaveOp>(
-        op, AsyncAPI::tokenType(op->getContext()), adaptor.getOperands());
+        op, AsyncAPI::tokenType(op->getContext()), adaptor.getHandle());
 
     return success();
   }
@@ -547,8 +547,8 @@ public:
 
     // Suspend a coroutine: @llvm.coro.suspend
     auto coroState = adaptor.getState();
-    auto coroSuspend = LLVM::CoroSuspendOp::create(
-        rewriter, loc, i8, ValueRange({coroState, constFalse}));
+    auto coroSuspend =
+        LLVM::CoroSuspendOp::create(rewriter, loc, i8, coroState, constFalse);
 
     // Cast return code to i32.
 
